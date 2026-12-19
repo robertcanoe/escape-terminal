@@ -8,7 +8,19 @@
 (function (ET) {
     'use strict';
 
-    const TIME_LIMIT = 600; // 10:00, como anuncia la pantalla de inicio
+    const TIME_LIMIT = 600; // 10:00, como anuncia la pantalla de inicio (cada nivel fija el suyo)
+
+    // Qué cambia al llegar a cada nivel: se explica en la primera misión de ese nivel
+    const LEVEL_INTROS = {
+        'Normal': 'NIVEL NORMAL: los objetivos ya no siempre te dicen qué comando usar.\n' +
+            "Las pistas van en dos pasos: la primera te orienta y, si vuelves a pedirla,\n" +
+            'la segunda te da el comando. Cada paso gasta una pista.',
+        'Difícil': 'NIVEL DIFÍCIL: los objetivos solo dicen QUÉ conseguir, no CÓMO, y tienes\n' +
+            "2 pistas. Acostúmbrate a consultar 'man comando' y 'comando --help':\n" +
+            'es lo que hace cualquier administrador de sistemas.',
+        'Experto': 'NIVEL EXPERTO: las pistas solo te orientan, nunca te dan el comando.\n' +
+            'Tienes todo lo que has aprendido y el manual. Demuéstralo.'
+    };
     const STORAGE_KEY = 'escapeTerminal.v2';
     const LEGACY_KEYS = ['escapeTerminalState', 'tutorialShown'];
 
@@ -209,7 +221,9 @@
                         "• 'mision' muestra tus objetivos y 'pista' te ayuda si te atascas.\n" +
                         "• 'help' lista los comandos y 'man comando' explica cada uno.\n" +
                         '• Tab autocompleta nombres y ↑/↓ recuperan comandos anteriores.\n\n' +
-                        'Tienes 10 minutos por misión. ¡Suerte, agente!',
+                        'Hay 8 misiones y cada nivel te ayuda un poco menos que el anterior:\n' +
+                        'empiezas con los comandos explicados y acabas resolviendo por tu cuenta.\n\n' +
+                        'Las primeras misiones duran 10 minutos. ¡Suerte, agente!',
                     buttons: [{ label: 'Entendido', cancel: true, action: () => this.resumeTimer() }]
                 });
             }
@@ -224,7 +238,7 @@
             this.index = index;
             this.run = new ET.MissionRun(ET.missions[index]);
             this.setupRun();
-            this.timeRemaining = TIME_LIMIT;
+            this.timeRemaining = this.run.timeLimit;
             this.warned = {};
             this.terminal.clear();
             if (!quiet) Effects.show('🚀 INICIANDO MISIÓN', 'success');
@@ -277,7 +291,14 @@
             const m = this.run.mission;
             t.printSpacer();
             t.printLine(`=== MISIÓN ${this.index + 1}/${ET.missions.length}: ${m.title.toUpperCase()} ===`, 'mission-header');
+            const level = this.run.level;
             t.printLine(`Dificultad: ${m.difficulty}  ·  Tema: ${m.topic}`, 'mission');
+            t.printLine(`Tiempo: ${formatTime(level.time)}  ·  Pistas: ${level.hints}  ·  ${level.points} pts por objetivo`, 'muted');
+            const firstOfLevel = ET.missions.findIndex(x => x.difficulty === m.difficulty) === this.index;
+            if (full && firstOfLevel && LEVEL_INTROS[m.difficulty]) {
+                t.printLine('');
+                t.printLine(LEVEL_INTROS[m.difficulty], 'info');
+            }
             if (full) {
                 t.printLine('');
                 t.printLine(this.run.fill(m.briefing), 'mission');
@@ -341,21 +362,34 @@
         },
 
         cmdHint(ctx) {
-            const h = this.run.hint();
-            if (h.empty) {
-                ctx.out('No te quedan pistas para esta misión.\n', 'warn');
-                ctx.out(`Objetivo actual: ${h.objective.text}\n`);
-                ctx.out("Recursos gratis: 'help' (comandos), 'man comando' (manual) y 'comando --help'.\n", 'muted');
-                return 1;
-            }
+            const run = this.run;
+            const h = run.hint();
             if (!h.objective) {
-                ctx.out(h.text + '\n', 'info');
+                ctx.out(h.texts[0] + '\n', 'info');
                 return 0;
             }
-            ctx.out(`💡 PISTA (${h.objective.text}):\n`, 'info');
-            ctx.out(`   ${h.text}\n`, 'accent');
-            if (h.repeated) ctx.out('   (Esta pista ya la habías pedido: no gasta pistas.)\n', 'muted');
-            else ctx.out(`   Te quedan ${this.run.hintsLeft} pista${this.run.hintsLeft === 1 ? '' : 's'}.\n`, 'muted');
+            const numbered = run.hintSteps(h.objective).length > 1;
+            if (h.texts.length) {
+                ctx.out(`💡 PISTA (${h.objective.text}):\n`, 'info');
+                h.texts.forEach((text, i) => ctx.out(`   ${numbered ? `${i + 1}) ` : ''}${text}\n`, 'accent'));
+            }
+            if (h.empty) {
+                ctx.out(h.texts.length ? 'No te quedan más pistas en esta misión.\n' : 'No te quedan pistas en esta misión.\n', 'warn');
+                if (!h.texts.length) ctx.out(`Objetivo actual: ${h.objective.text}\n`);
+                ctx.out("Recursos gratis: 'help' (comandos), 'man comando' (manual) y 'comando --help'.\n", 'muted');
+                this.updateStats();
+                return 1;
+            }
+            if (h.repeated) {
+                ctx.out('   (Ya habías visto todas las pistas de este objetivo: no gasta.)\n', 'muted');
+                if (!run.level.steps.includes('hint')) {
+                    ctx.out("   En nivel Experto las pistas no dan el comando: consulta 'man' o '--help'.\n", 'muted');
+                }
+            } else {
+                ctx.out(`   Te quedan ${run.hintsLeft} pista${run.hintsLeft === 1 ? '' : 's'}.\n`, 'muted');
+                if (h.more) ctx.out("   ¿Sigues atascado? Vuelve a escribir 'pista' para ver el comando (gasta otra).\n", 'muted');
+                else if (!run.level.steps.includes('hint')) ctx.out("   En nivel Experto las pistas no dan el comando: consulta 'man' o '--help'.\n", 'muted');
+            }
             this.updateStats();
             return 0;
         },
@@ -391,11 +425,11 @@
             result.messages.forEach(m => this.terminal.printLine(m.text, m.cls));
 
             result.completed.forEach(obj => {
-                this.terminal.printParts([['✔ Objetivo completado: ', 'ok'], [obj.text, null], [`  (+${ET.MissionRun.POINTS_PER_OBJECTIVE} pts)`, 'muted']], 'objective-complete');
+                this.terminal.printParts([['✔ Objetivo completado: ', 'ok'], [obj.text, null], [`  (+${this.run.pointsPerObjective} pts)`, 'muted']], 'objective-complete');
                 this.terminal.printLine(`  📘 ${obj.learn}`, 'learn');
             });
             if (result.completed.length) {
-                Effects.show(`✔ +${ET.MissionRun.POINTS_PER_OBJECTIVE * result.completed.length} pts`, 'success');
+                Effects.show(`✔ +${this.run.pointsPerObjective * result.completed.length} pts`, 'success');
                 const next = this.run.currentObjective();
                 if (next) this.terminal.printParts([['➜ Siguiente objetivo: ', 'accent'], [next.text, null]], 'objective-next');
             }
@@ -484,7 +518,7 @@
             this.state = 'victory';
             this.terminal.setEnabled(false);
             const mission = this.run.mission;
-            const sum = this.run.summary(this.timeRemaining, TIME_LIMIT);
+            const sum = this.run.summary(this.timeRemaining, this.run.timeLimit);
             const prev = this.data.completed[mission.id];
             const record = !prev || sum.total > prev.best;
             this.data.completed[mission.id] = { best: Math.max(sum.total, prev ? prev.best : 0) };

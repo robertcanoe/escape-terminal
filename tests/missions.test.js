@@ -58,17 +58,19 @@ const SOLUTIONS = {
     ],
     'rastreo-intruso': [
         'head /var/log/auth.log', 'grep Failed /var/log/auth.log', 'grep Failed /var/log/auth.log | wc -l',
+        "grep Failed /var/log/auth.log | awk '{print $11}'",
         "grep Failed /var/log/auth.log | awk '{print $11}' | sort | uniq -c | sort -nr",
-        v => `echo "sshd: ${v.ip}" >> /etc/hosts.deny`
+        v => `echo "sshd: ${v.ip}" | sudo tee -a /etc/hosts.deny`
     ],
     'escalada-privilegios': [
         'whoami', 'id', "grep ':0:' /etc/passwd", 'sudo ls /root', 'sudo cat /root/plan.txt',
         'sudo rm /etc/cron.d/actualizar', 'sudo rm /usr/local/bin/.puerta_trasera', 'sudo userdel soporte'
     ],
     'mensaje-fragmentado': [
-        'cat pista_final.txt', 'find / -name "*.frag" 2>/dev/null',
-        v => `cat ${v.p1} ${v.p2} ${v.p3} | base64 -d`,
-        v => `cat ${v.p1} ${v.p2} ${v.p3} | base64 -d > ~/mensaje.txt`,
+        'cat pista_final.txt', 'sudo find / -name "*.frag"',
+        v => `sudo cat ${v.p1} ${v.p2} ${v.p3} | base64 -d`,
+        v => `sudo cat ${v.p1} ${v.p2} ${v.p3} | base64 -d > ~/mensaje.txt`,
+        'sudo chmod +x /opt/salida/escapar.sh',
         v => `/opt/salida/escapar.sh ${v.code}`
     ]
 };
@@ -84,7 +86,7 @@ for (const mission of ET.missions) {
             const last = play(run, SOLUTIONS[mission.id]);
             assertCompleted(run);
             assert.equal(last.victory, true, 'el último comando debería dar la victoria');
-            assert.equal(run.score, mission.objectives.length * ET.MissionRun.POINTS_PER_OBJECTIVE);
+            assert.equal(run.score, mission.objectives.length * run.pointsPerObjective);
         }
     });
 
@@ -98,6 +100,19 @@ for (const mission of ET.missions) {
         const run = new ET.MissionRun(mission, { seed: 7 });
         mission.objectives.forEach(o => assert.doesNotMatch(run.fill(o.hint), /\{\w+\}/, `pista con hueco sin rellenar: ${o.id}`));
     });
+
+    if (mission.difficulty !== 'Fácil') {
+        test(`"${mission.title}": cada objetivo tiene una pista que orienta sin destripar la solución`, () => {
+            const run = new ET.MissionRun(mission, { seed: 7 });
+            const secrets = Object.values(run.vars).map(String).filter(v => v.length >= 4);
+            mission.objectives.forEach(o => {
+                assert.ok(o.nudge, `falta la pista orientativa de ${o.id}`);
+                const nudge = run.fill(o.nudge);
+                assert.notEqual(nudge, run.fill(o.hint), `la pista orientativa de ${o.id} es igual que la solución`);
+                secrets.forEach(v => assert.ok(!nudge.includes(v), `la pista orientativa de ${o.id} revela ${v}`));
+            });
+        });
+    }
 
     test(`"${mission.title}": ningún objetivo se cumple sin hacer nada`, () => {
         const run = new ET.MissionRun(mission, { seed: 4 });
@@ -157,12 +172,31 @@ test('rastreo del intruso: la IP atacante es la que más se repite', () => {
     assert.equal(out(run.execute('grep -c Failed /var/log/auth.log')), '23\n');
 });
 
-test('rastreo del intruso: sobrescribir hosts.deny con > avisa y no cuenta', () => {
+test('rastreo del intruso: contar sin separar las IP no cuenta como agrupar', () => {
     const run = new ET.MissionRun(missionById('rastreo-intruso'), { seed: 5 });
-    const res = run.execute(`echo "sshd: ${run.vars.ip}" > /etc/hosts.deny`);
+    run.execute('grep Failed /var/log/auth.log | sort | uniq -c');
+    assert.ok(!run.done.includes('agrupar'), 'cada línea sale una vez: no se ha agrupado por IP');
+    run.execute("grep Failed /var/log/auth.log | cut -d' ' -f11");
+    assert.ok(run.done.includes('extraer'));
+    run.execute("grep Failed /var/log/auth.log | cut -d' ' -f11 | sort | uniq -c");
+    assert.ok(run.done.includes('agrupar'));
+});
+
+test('rastreo del intruso: hosts.deny es de root y sudo no se aplica a la redirección', () => {
+    const run = new ET.MissionRun(missionById('rastreo-intruso'), { seed: 5 });
+    assert.match(out(run.execute(`echo "sshd: ${run.vars.ip}" >> /etc/hosts.deny`)), /Permiso denegado/);
+    const res = run.execute(`sudo echo "sshd: ${run.vars.ip}" >> /etc/hosts.deny`);
+    assert.match(out(res), /Permiso denegado/);
+    assert.match(res.messages.map(m => m.text).join(''), /man tee/);
+    assert.ok(!run.done.includes('bloquear'));
+});
+
+test('rastreo del intruso: tee sin -a sobrescribe, avisa y no cuenta', () => {
+    const run = new ET.MissionRun(missionById('rastreo-intruso'), { seed: 5 });
+    const res = run.execute(`echo "sshd: ${run.vars.ip}" | sudo tee /etc/hosts.deny`);
     assert.match(res.messages.map(m => m.text).join(''), /198\.51\.100\.23/);
     assert.ok(!run.done.includes('bloquear'));
-    run.execute('echo "sshd: 198.51.100.23" >> /etc/hosts.deny');
+    run.execute('echo "sshd: 198.51.100.23" | sudo tee -a /etc/hosts.deny');
     assert.ok(run.done.includes('bloquear'));
 });
 
@@ -194,11 +228,23 @@ test('ordenar las pruebas: borrar informe.txt avisa e impide completar la misió
 
 test('mensaje fragmentado: en el orden equivocado no se decodifica la clave', () => {
     const run = new ET.MissionRun(missionById('mensaje-fragmentado'), { seed: 1 });
-    run.execute(`cat ${run.vars.p3} ${run.vars.p2} ${run.vars.p1} | base64 -d`);
+    run.execute(`sudo cat ${run.vars.p3} ${run.vars.p2} ${run.vars.p1} | base64 -d`);
     assert.ok(!run.done.includes('decodificar'));
 });
 
-test('las pistas se gastan una vez por objetivo y se agotan', () => {
+test('mensaje fragmentado: un fragmento y el permiso de ejecución exigen sudo', () => {
+    const run = new ET.MissionRun(missionById('mensaje-fragmentado'), { seed: 1 });
+    const found = out(run.execute('find / -name "*.frag" 2>/dev/null')).trim().split('\n');
+    assert.equal(found.length, 2, 'sin sudo solo se ven dos fragmentos');
+    assert.ok(!run.done.includes('buscar'));
+    assert.match(out(run.execute(`cat ${run.vars.p2}`)), /Permiso denegado/);
+    assert.match(out(run.execute(`/opt/salida/escapar.sh ${run.vars.code}`)), /Permiso denegado/);
+    assert.match(out(run.execute('chmod +x /opt/salida/escapar.sh')), /no permitida/i);
+    run.execute('sudo find / -name "*.frag"');
+    assert.ok(run.done.includes('buscar'));
+});
+
+test('nivel Fácil: las pistas dan el comando, se gastan una vez por objetivo y se agotan', () => {
     const run = new ET.MissionRun(missionById('primer-acceso'), { seed: 1 });
     const h1 = run.hint();
     assert.equal(h1.cost, 1);
@@ -211,6 +257,49 @@ test('las pistas se gastan una vez por objetivo y se agotan', () => {
     const h4 = run.hint();
     assert.ok(h4.empty);
     assert.equal(run.hintsLeft, 0);
+});
+
+test('nivel Normal: la primera pista orienta y la segunda da el comando', () => {
+    const mission = missionById('recuperacion-datos');
+    const run = new ET.MissionRun(mission, { seed: 1 });
+    const first = run.hint();
+    assert.deepEqual(first.texts, [run.fill(mission.objectives[0].nudge)]);
+    assert.equal(first.more, true);
+    const second = run.hint();
+    assert.deepEqual(second.texts, [run.fill(mission.objectives[0].nudge), run.fill(mission.objectives[0].hint)]);
+    assert.equal(run.hintsLeft, 1);
+    assert.equal(run.hint().cost, 0, 'volver a verlas es gratis');
+    assert.equal(run.hintsUsed, 2);
+});
+
+test('nivel Experto: las pistas nunca dan el comando', () => {
+    const mission = missionById('mensaje-fragmentado');
+    const run = new ET.MissionRun(mission, { seed: 1 });
+    assert.deepEqual(run.hint().texts, [run.fill(mission.objectives[0].nudge)]);
+    const again = run.hint();
+    assert.equal(again.cost, 0);
+    assert.equal(again.texts.length, 1);
+    assert.equal(run.hintsLeft, 1);
+});
+
+test('la dificultad crece: menos pistas, más puntos y más tiempo en cada nivel', () => {
+    const levels = ET.missions.map(m => ET.MissionRun.levelOf(m));
+    for (let i = 1; i < levels.length; i++) {
+        assert.ok(levels[i].hints <= levels[i - 1].hints, `misión ${i + 1}: más pistas que la anterior`);
+        assert.ok(levels[i].points >= levels[i - 1].points, `misión ${i + 1}: menos puntos que la anterior`);
+        assert.ok(levels[i].time >= levels[i - 1].time, `misión ${i + 1}: menos tiempo que la anterior`);
+    }
+    assert.deepEqual([...new Set(ET.missions.map(m => m.difficulty))], ['Fácil', 'Normal', 'Difícil', 'Experto']);
+});
+
+test('una partida guardada con la versión anterior se sigue pudiendo cargar', () => {
+    const mission = missionById('primer-acceso');
+    const run = new ET.MissionRun(mission, { seed: 1 });
+    run.hint();
+    const snap = JSON.parse(JSON.stringify(run.snapshot()));
+    snap.revealed = ['pwd'];
+    const restored = new ET.MissionRun(mission, { snapshot: snap });
+    assert.equal(restored.hint().cost, 0, 'la pista ya vista sigue siendo gratis');
 });
 
 test('guardar y restaurar una misión a medias conserva el estado', () => {
@@ -233,4 +322,12 @@ test('el resumen final calcula bonus y logros', () => {
     assert.equal(sum.timeBonus, 55);
     assert.deepEqual(sum.achievements.map(a => a.name), ['Velocista', 'Experto', 'Perfección']);
     assert.equal(sum.total, run.score + 55 + 450);
+});
+
+test('el logro Velocista da más margen en las misiones más difíciles', () => {
+    const easy = new ET.MissionRun(missionById('primer-acceso'), { seed: 1 });
+    const expert = new ET.MissionRun(missionById('mensaje-fragmentado'), { seed: 1 });
+    const names = sum => sum.achievements.map(a => a.name);
+    assert.ok(!names(easy.summary(easy.timeLimit - 200, easy.timeLimit)).includes('Velocista'));
+    assert.ok(names(expert.summary(expert.timeLimit - 200, expert.timeLimit)).includes('Velocista'));
 });

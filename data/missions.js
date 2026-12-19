@@ -6,7 +6,9 @@
  *
  *   setup(m)        añade archivos, procesos y genera los secretos (m.vars)
  *   briefing        texto inicial ({clave} se sustituye por m.vars.clave)
- *   objectives      lista de objetivos; check(s) devuelve true al cumplirse
+ *   objectives      lista de objetivos; check(s) devuelve true al cumplirse.
+ *                   'nudge' orienta sin dar la solución y 'hint' da el comando;
+ *                   cuáles se muestran depende del nivel (ver js/mission.js)
  *   programs        programas propios de la misión (scripts que se ejecutan)
  *   afterCommand(s) reacciones del sistema tras cada comando (opcional)
  *
@@ -21,6 +23,11 @@
 
     // ¿Algún argumento es una opción que contiene la letra indicada? (-la contiene a)
     const hasFlag = (e, letter) => e.args.some(a => /^-[A-Za-z]+$/.test(a) && a.includes(letter));
+    // ¿La salida son solo direcciones IP, una por línea?
+    const onlyIps = text => {
+        const lines = text.split('\n').map(l => l.trim()).filter(Boolean);
+        return lines.length >= 2 && lines.every(l => /^\d{1,3}(\.\d{1,3}){3}$/.test(l));
+    };
     const failPattern = e => {
         const pattern = e.args.find(a => !a.startsWith('-'));
         return pattern !== undefined && /fail/i.test(pattern);
@@ -282,6 +289,7 @@
             {
                 id: 'clave',
                 text: 'Encuentra la clave de descifrado oculta en /backup',
+                nudge: 'La clave está en un archivo oculto dentro de /backup. ¿Cómo se listan los ocultos?',
                 hint: 'ls -a /backup y después cat /backup/.key',
                 learn: "'ls -a ruta' lista los ocultos de otra carpeta sin moverte de donde estás.",
                 check: s => s.read('/backup/.key')
@@ -289,6 +297,7 @@
             {
                 id: 'which',
                 text: "Averigua dónde está instalado el programa 'decrypt'",
+                nudge: "Hay un comando que dice en qué carpeta está un programa: búscalo con 'man -k programa'.",
                 hint: 'Escribe which decrypt',
                 learn: "Los programas están en las carpetas de la variable PATH ('echo $PATH'). 'which' te dice cuál se ejecuta.",
                 check: s => s.events.some(e => ['which', 'type'].includes(e.cmd) && e.args.includes('decrypt') && e.exit === 0)
@@ -296,6 +305,7 @@
             {
                 id: 'carpeta',
                 text: "Crea la carpeta 'rescate' en tu directorio personal",
+                nudge: "Es el mismo comando con el que creaste las carpetas de 'evidencias'. '~' es tu directorio personal.",
                 hint: 'mkdir ~/rescate',
                 learn: "'mkdir nombre' crea una carpeta. '~/rescate' es lo mismo que '/home/agente/rescate'.",
                 check: s => s.isDir(`${H}/rescate`)
@@ -303,6 +313,7 @@
             {
                 id: 'descifrar',
                 text: "Descifra 'recovery.dat' y guarda el resultado en '~/rescate/datos.txt'",
+                nudge: "Lee /backup/recovery.dat: explica cómo se usa decrypt. Lo que sale por pantalla se guarda en un archivo con '>'.",
                 hint: 'decrypt /backup/recovery.dat {key} > ~/rescate/datos.txt',
                 learn: "'>' redirige la salida a un archivo (lo crea o lo SOBRESCRIBE). '>>' añade al final.",
                 check: s => (s.content(`${H}/rescate/datos.txt`) || '').includes(s.vars.code)
@@ -310,6 +321,7 @@
             {
                 id: 'copia',
                 text: "Haz una copia de seguridad en '~/rescate/datos.bak'",
+                nudge: "Copiar en inglés es 'copy'. Mira 'man cp'.",
                 hint: 'cp ~/rescate/datos.txt ~/rescate/datos.bak',
                 learn: "'cp origen destino' copia archivos. Con '-r' copia carpetas enteras.",
                 check: s => (s.content(`${H}/rescate/datos.bak`) || '').includes(s.vars.code)
@@ -389,6 +401,7 @@
             {
                 id: 'logs',
                 text: 'Investiga los registros de /var/log y descubre dónde está el virus',
+                nudge: "Los registros del sistema están en /var/log. Lista esa carpeta y lee el que hable de la infección.",
                 hint: 'ls /var/log y luego cat /var/log/infection.log (o busca en todos: grep -ri virus /var/log)',
                 learn: "Los registros (logs) del sistema están en /var/log. 'grep -r texto carpeta' busca en todos.",
                 check: s => s.read('/var/log/infection.log')
@@ -396,6 +409,7 @@
             {
                 id: 'pid',
                 text: 'Encuentra el PID (número de proceso) del virus',
+                nudge: "Hay un comando que lista los procesos en ejecución (process status). Busca la línea de malware.exe.",
                 hint: 'Ejecuta ps aux y busca la línea de malware.exe: el número de la segunda columna es el PID.',
                 learn: "'ps aux' lista todos los procesos con su usuario, PID, %CPU y comando.",
                 check: s => s.events.some(e => ['ps', 'top', 'pgrep'].includes(e.cmd) && e.stdout.includes(String(s.vars.pid)))
@@ -403,6 +417,7 @@
             {
                 id: 'kill',
                 text: 'Detén el proceso del virus',
+                nudge: "Los procesos se detienen con 'kill PID'. Si el virus ignora la señal normal, mira 'kill -l' y 'man kill'.",
                 hint: 'kill -9 {pid}',
                 learn: "'kill PID' pide a un proceso que termine (SIGTERM). 'kill -9 PID' lo obliga (SIGKILL).",
                 check: s => !s.proc('malware')
@@ -410,6 +425,7 @@
             {
                 id: 'borrar',
                 text: 'Elimina el archivo del virus',
+                nudge: 'Con el proceso ya muerto, borra el ejecutable cuya ruta aparece en infection.log.',
                 hint: 'rm /tmp/virus/malware.exe',
                 learn: "'rm archivo' borra un archivo. Primero hay que detener el programa o podría volver.",
                 check: s => !s.proc('malware') && !s.exists('/tmp/virus/malware.exe')
@@ -417,6 +433,7 @@
             {
                 id: 'scan',
                 text: 'Confirma con el antivirus que el sistema está limpio',
+                nudge: "El antivirus está en /tmp/virus. Un programa de la carpeta actual se ejecuta con './nombre'; sin opciones te dice cómo usarlo.",
                 hint: 'cd /tmp/virus y ejecuta ./antivirus.sh --scan',
                 learn: "'./programa' ejecuta un archivo de la carpeta actual. El './' hace falta porque Linux no busca programas ahí.",
                 check: s => s.events.some(e => e.result === 'clean')
@@ -485,6 +502,7 @@
             {
                 id: 'buscar',
                 text: "Localiza 'hack_tool.sh' en el sistema de archivos",
+                nudge: "Hay un comando que busca archivos por su nombre recorriendo carpetas: 'man find'. Empieza en / para buscar en todo el sistema.",
                 hint: 'find / -name hack_tool.sh 2>/dev/null',
                 learn: "'find / -name archivo' busca en todo el sistema. '2>/dev/null' tira los errores de permisos a la basura.",
                 check: s => s.events.some(e => ['find', 'ls', 'tree'].includes(e.cmd) && e.stdout.includes('hack_tool.sh'))
@@ -492,20 +510,23 @@
             {
                 id: 'password',
                 text: 'Consigue la contraseña del kernel',
+                nudge: 'Mira bien la carpeta donde está la herramienta... incluidos los archivos ocultos.',
                 hint: 'Está oculta junto a la herramienta: ls -a /sys/kernel y cat /sys/kernel/.password',
                 learn: "Los secretos suelen esconderse en archivos ocultos: 'ls -a' es tu amigo.",
                 check: s => s.read('/sys/kernel/.password')
             },
             {
                 id: 'permisos',
-                text: "Revisa los permisos de la herramienta con 'ls -l'",
+                text: 'Averigua qué permisos tiene la herramienta',
+                nudge: "El listado largo de ls muestra los permisos (r, w, x) de cada archivo: 'man ls'.",
                 hint: 'ls -l /sys/kernel. ¿Ves alguna x en los permisos de hack_tool.sh?',
                 learn: "En '-rw-r--r--' cada trío son los permisos de dueño, grupo y otros: r leer, w escribir, x ejecutar.",
                 check: s => s.ran('ls', e => hasFlag(e, 'l') && e.stdout.includes('hack_tool.sh'))
             },
             {
                 id: 'chmod',
-                text: "Dale permiso de ejecución a 'hack_tool.sh'",
+                text: 'Haz que la herramienta se pueda ejecutar',
+                nudge: "Hay un comando para cambiar permisos (change mode). ¿Qué letra significa ejecutar? 'man chmod'.",
                 hint: 'chmod +x /sys/kernel/hack_tool.sh',
                 learn: "'chmod +x archivo' añade el permiso de ejecución. En números, 'chmod 755' = rwxr-xr-x.",
                 check: s => { const n = s.node('/sys/kernel/hack_tool.sh'); return !!n && (n.mode & 0o100) !== 0; }
@@ -513,6 +534,7 @@
             {
                 id: 'hack',
                 text: 'Ejecuta la herramienta con la contraseña correcta',
+                nudge: 'Las notas que hay junto a la herramienta explican cómo se usa. Recuerda cómo se ejecuta un programa de la carpeta actual.',
                 hint: 'cd /sys/kernel y después ./hack_tool.sh {password}',
                 learn: "Los argumentos van detrás del comando separados por espacios: './programa arg1 arg2'.",
                 check: s => s.events.some(e => e.result === 'hacked')
@@ -526,14 +548,15 @@
         title: 'Rastreo del intruso',
         difficulty: 'Difícil',
         topic: 'Tuberías y filtros de texto',
-        learned: ['head / tail', 'grep', '| (tubería)', 'wc -l', 'sort | uniq -c', '>> (añadir)'],
+        learned: ['head / tail', 'grep', '| (tubería)', 'wc -l', 'awk / cut', 'sort | uniq -c', 'sudo tee -a'],
         briefing:
             'Alguien intenta entrar por SSH probando contraseñas sin parar.\n' +
             'El registro /var/log/auth.log tiene demasiadas líneas para leerlas\n' +
             'una a una: usa filtros y tuberías (|) para que la terminal trabaje\n' +
             'por ti.\n\n' +
             'Objetivo final: identificar la IP atacante (la que más intentos fallidos\n' +
-            'tiene) y bloquearla en /etc/hosts.deny sin borrar lo que ya hay.',
+            'tiene) y bloquearla en /etc/hosts.deny sin borrar lo que ya hay.\n' +
+            'Ese archivo es del sistema: necesitarás lo que aprendiste en la misión anterior.',
         setup(m) {
             const ip = `185.${m.int(10, 250)}.${m.int(1, 254)}.${m.int(1, 254)}`;
             m.vars.ip = ip;
@@ -565,19 +588,21 @@
             m.add('/var/log/auth.log', lines.join('\n'));
             m.add('/etc/hosts.deny',
                 '# /etc/hosts.deny: equipos bloqueados\n# Formato:  servicio: IP\nsshd: 198.51.100.23',
-                { owner: 'agente', mode: 0o664 });
+                { owner: 'root', mode: 0o644 });
         },
         objectives: [
             {
                 id: 'leer',
-                text: 'Echa un vistazo al registro /var/log/auth.log',
+                text: 'Echa un vistazo al registro de accesos SSH, /var/log/auth.log',
+                nudge: "Es largo: muestra solo el principio o el final ('man head').",
                 hint: 'head /var/log/auth.log (las 10 primeras líneas) o cat /var/log/auth.log',
                 learn: "'head' y 'tail' muestran el principio y el final de un archivo: 'tail -n 5 archivo'.",
                 check: s => s.read('/var/log/auth.log')
             },
             {
                 id: 'filtrar',
-                text: "Muestra solo los intentos fallidos ('Failed') con grep",
+                text: 'Quédate solo con los intentos de acceso fallidos',
+                nudge: "Hay un comando que muestra solo las líneas que contienen un texto: 'man grep'. ¿Qué palabra tienen los intentos fallidos?",
                 hint: 'grep Failed /var/log/auth.log',
                 learn: "'grep patrón archivo' muestra solo las líneas que contienen el patrón. '-i' ignora mayúsculas.",
                 check: s => s.ran('grep', e => failPattern(e) && !hasFlag(e, 'v'))
@@ -585,6 +610,7 @@
             {
                 id: 'contar',
                 text: 'Cuenta cuántos intentos fallidos hay',
+                nudge: "Con una tubería '|' la salida de un comando entra en el siguiente. Hay un comando que cuenta líneas: 'man wc'.",
                 hint: 'grep Failed /var/log/auth.log | wc -l     (también vale: grep -c Failed /var/log/auth.log)',
                 learn: "La tubería '|' envía la salida de un comando a la entrada del siguiente: 'grep ... | wc -l'.",
                 check: s => s.ran('grep', e => failPattern(e) && hasFlag(e, 'c')) ||
@@ -592,17 +618,31 @@
                         e.pipelineEvents.some(p => p.cmd === 'grep' && failPattern(p)))
             },
             {
+                id: 'extraer',
+                text: 'Muestra solo las direcciones IP de los intentos fallidos',
+                nudge: "Las palabras de cada línea son columnas separadas por espacios y la IP siempre está en la misma. 'cut' y 'awk' sacan columnas: 'man cut', 'man awk'.",
+                hint: "grep Failed /var/log/auth.log | awk '{print $11}'     (también vale: cut -d' ' -f11)",
+                learn: "'awk '{print $11}'' o 'cut -d' ' -f11' sacan la columna 11 de cada línea: así te quedas solo con el dato que te interesa.",
+                check: s => s.events.some(e => ['awk', 'cut', 'grep'].includes(e.cmd) && e.exit === 0 && onlyIps(e.stdout) &&
+                    e.stdout.includes(s.vars.ip))
+            },
+            {
                 id: 'agrupar',
-                text: "Cuenta los intentos de cada IP (pista: sort | uniq -c)",
+                text: 'Cuenta los intentos de cada IP y descubre cuál es la atacante',
+                nudge: "Hay un comando que cuenta líneas repetidas ('man uniq'), pero solo si están juntas: ordénalas antes ('man sort').",
                 hint: "grep Failed /var/log/auth.log | awk '{print $11}' | sort | uniq -c | sort -nr",
                 learn: "'uniq -c' cuenta líneas repetidas SEGUIDAS; por eso antes se ordena con 'sort'. 'sort -nr' pone primero la mayor.",
-                check: s => s.events.some(e => e.cmd === 'uniq' && hasFlag(e, 'c') && e.stdout.includes(s.vars.ip))
+                // Solo vale si de verdad se agrupó por IP: la atacante aparece con sus 14 intentos
+                check: s => s.events.some(e => e.cmd === 'uniq' && hasFlag(e, 'c') &&
+                    e.stdout.split('\n').some(l => /^\s*14\s/.test(l) && l.includes(s.vars.ip)))
             },
             {
                 id: 'bloquear',
-                text: 'Bloquea la IP atacante añadiéndola a /etc/hosts.deny',
-                hint: 'echo "sshd: {ip}" >> /etc/hosts.deny',
-                learn: "'>>' añade al final de un archivo. Con '>' lo habrías sobrescrito y perdido lo que había.",
+                text: 'Bloquea la IP atacante en /etc/hosts.deny sin borrar lo que ya hay',
+                nudge: "'>>' añade al final, pero el archivo es de root, y en 'sudo echo ... >> archivo' la redirección la hace TU shell, no sudo. " +
+                    "Busca un comando que escriba en archivos y pueda ir detrás de una tubería: 'man tee'.",
+                hint: 'echo "sshd: {ip}" | sudo tee -a /etc/hosts.deny',
+                learn: "'texto | sudo tee -a archivo' añade a un archivo de root. Con '-a' añade; sin él, sobrescribe (como '>').",
                 check: s => {
                     const c = s.content('/etc/hosts.deny') || '';
                     return c.includes(s.vars.ip) && c.includes('198.51.100.23');
@@ -615,9 +655,19 @@
                 s.mem.warnedDeny = true;
                 return [{
                     text: "⚠ ¡Cuidado! /etc/hosts.deny ha perdido el bloqueo que ya tenía (sshd: 198.51.100.23).\n" +
-                        "  Probablemente usaste '>' (sobrescribe) en vez de '>>' (añade). Vuelve a añadirlo:\n" +
-                        '  echo "sshd: 198.51.100.23" >> /etc/hosts.deny',
+                        "  Lo has sobrescrito: 'tee' sin '-a' (o '>') reemplaza el contenido. Vuelve a añadirlo:\n" +
+                        '  echo "sshd: 198.51.100.23" | sudo tee -a /etc/hosts.deny',
                     cls: 'warn'
+                }];
+            }
+            // El clásico: sudo no se aplica a la redirección, que la abre tu shell
+            if (/\bsudo\b[^|]*>>?\s*\S*hosts\.deny/.test(s.line) && /hosts\.deny: Permiso denegado/.test(s.errorText) && !s.mem.warnedSudoRedirect) {
+                s.mem.warnedSudoRedirect = true;
+                return [{
+                    text: "ℹ ¿Por qué falla aunque uses sudo? La redirección '>>' la hace TU shell (como agente)\n" +
+                        "  antes de ejecutar sudo, y tú no puedes escribir en ese archivo. Necesitas un comando\n" +
+                        "  que escriba él mismo en el archivo y que puedas lanzar con sudo: mira 'man tee'.",
+                    cls: 'info'
                 }];
             }
             return null;
@@ -653,21 +703,24 @@
         objectives: [
             {
                 id: 'quien',
-                text: "Comprueba con qué usuario trabajas ('whoami' o 'id')",
+                text: 'Comprueba con qué usuario trabajas y a qué grupos perteneces',
+                nudge: "Hay un comando que responde a «¿quién soy yo?» en inglés, y otro (de dos letras) que muestra tu UID y tus grupos.",
                 hint: 'Escribe whoami y después id (fíjate en el grupo sudo).',
                 learn: "'whoami' muestra tu usuario e 'id' tus grupos: estar en 'sudo' te permite actuar como root.",
-                check: s => s.ran('whoami') || s.ran('id')
+                check: s => s.ran('whoami') || s.ran('id') || s.ran('groups')
             },
             {
                 id: 'cuenta',
-                text: 'Encuentra la cuenta sospechosa con UID 0 en /etc/passwd',
+                text: 'Encuentra la cuenta sospechosa que tiene los poderes de root (UID 0)',
+                nudge: 'Las cuentas de usuario están en /etc/passwd. El tercer campo de cada línea (separados por :) es el UID.',
                 hint: "cat /etc/passwd o, mejor, grep ':0:' /etc/passwd",
                 learn: 'Cada línea de /etc/passwd es un usuario: nombre:x:UID:GID:descripción:carpeta:shell. UID 0 = root.',
                 check: s => s.read('/etc/passwd')
             },
             {
                 id: 'plan',
-                text: "Lee el plan del intruso en /root (necesitarás 'sudo')",
+                text: 'Lee el plan del intruso, guardado en la carpeta personal de root',
+                nudge: "La carpeta de root es /root y un usuario normal no puede entrar... pero tú puedes ejecutar comandos como root: 'man sudo'.",
                 hint: 'sudo ls /root y después sudo cat /root/plan.txt',
                 learn: "'sudo comando' ejecuta ese comando como root. /root es la carpeta personal del superusuario.",
                 check: s => s.read('/root/plan.txt')
@@ -675,6 +728,7 @@
             {
                 id: 'cron',
                 text: 'Elimina la tarea programada maliciosa',
+                nudge: 'El plan del intruso dice dónde está. Borrar archivos del sistema requiere ser root.',
                 hint: 'sudo rm /etc/cron.d/actualizar',
                 learn: 'En /etc/cron.d hay tareas que el sistema ejecuta periódicamente. Solo root puede tocarlas.',
                 check: s => !s.exists('/etc/cron.d/actualizar')
@@ -682,6 +736,7 @@
             {
                 id: 'puerta',
                 text: 'Elimina la puerta trasera',
+                nudge: "El plan dice dónde está. Su nombre empieza por punto, así que 'ls' a secas no lo muestra.",
                 hint: 'sudo rm /usr/local/bin/.puerta_trasera',
                 learn: "Los atacantes esconden programas con nombres que empiezan por punto; 'ls -la' los delata.",
                 check: s => !s.exists('/usr/local/bin/.puerta_trasera')
@@ -689,6 +744,7 @@
             {
                 id: 'usuario',
                 text: 'Borra la cuenta del intruso',
+                nudge: "No edites /etc/passwd a mano: hay un comando para eliminar usuarios ('man -k usuario').",
                 hint: 'sudo userdel soporte',
                 learn: "'userdel usuario' elimina una cuenta del sistema (hace falta ser root).",
                 check: s => {
@@ -717,13 +773,14 @@
         title: 'El mensaje fragmentado',
         difficulty: 'Experto',
         topic: 'Combinar todo lo aprendido',
-        learned: ["find -name '*.frag'", 'cat varios archivos', 'base64 -d', 'tuberías + redirección', 'rutas absolutas'],
+        learned: ['sudo find', 'cat varios archivos', 'base64 -d', 'tuberías + redirección', 'sudo chmod +x'],
         briefing:
             'Última misión. Antes de huir, el intruso partió su clave de escape en\n' +
             'tres fragmentos (.frag), los codificó en base64 y los escondió por el\n' +
             'sistema. Reúnelos en orden, decodifícalos y usa la clave para cerrar su\n' +
             'acceso y salir de aquí.\n\n' +
-            'Tienes todo lo que has aprendido. Combínalo.',
+            'Aquí nadie te va a dar los comandos: tienes todo lo que has aprendido\n' +
+            "y el manual ('man', '--help'). Combínalo.",
         setup(m) {
             const code = `LIBERTAD-${m.int(1000, 9999)}`;
             m.vars.code = code;
@@ -738,15 +795,18 @@
             m.vars.p1 = paths[0];
             m.vars.p2 = paths[1];
             m.vars.p3 = paths[2];
-            paths.forEach((p, i) => m.add(p, b64.slice(i * third, (i + 1) * third)));
+            // El segundo fragmento está donde solo root puede mirar
+            m.dir('/var/backups/.antiguo', { owner: 'root', mode: 0o700 });
+            paths.forEach((p, i) => m.add(p, b64.slice(i * third, (i + 1) * third), i === 1 ? { owner: 'root', mode: 0o600 } : {}));
             m.add(`${H}/pista_final.txt`,
                 'Lo que sabemos de los fragmentos:\n' +
                 '  - Su nombre termina en .frag (parte1, parte2, parte3)\n' +
                 '  - Están en carpetas ocultas, repartidos por todo el sistema\n' +
-                '  - Unidos EN ORDEN forman un texto en base64');
+                '  - Al menos uno está donde un usuario normal no puede mirar\n' +
+                '  - Unidos EN ORDEN forman un texto codificado en base64');
             m.add('/opt/salida/escapar.sh',
                 '#!/bin/bash\n# Cierra el acceso del intruso y te saca del sistema\n# Uso: escapar.sh <clave>',
-                { mode: 0o755, program: 'escapar' });
+                { mode: 0o644, program: 'escapar' });
         },
         programs: {
             escapar(ctx, game) {
@@ -768,8 +828,9 @@
             {
                 id: 'buscar',
                 text: "Localiza los tres fragmentos '.frag'",
-                hint: 'find / -name "*.frag" 2>/dev/null',
-                learn: "Las comillas en find -name \"*.frag\" evitan que la shell expanda el '*' antes de que lo vea find.",
+                nudge: "Busca por nombre en todo el sistema. Si solo aparecen dos, quizá '2>/dev/null' te está escondiendo un 'Permiso denegado'... ¿y si buscas como root?",
+                hint: 'sudo find / -name "*.frag"',
+                learn: "Si algo no aparece, piensa en permisos: 'sudo find' busca también donde tú no puedes entrar. Las comillas en \"*.frag\" evitan que la shell expanda el '*'.",
                 check: s => {
                     const paths = [s.vars.p1, s.vars.p2, s.vars.p3];
                     s.mem.frags = s.mem.frags || {};
@@ -783,27 +844,31 @@
             },
             {
                 id: 'decodificar',
-                text: "Únelos en orden y decodifícalos con 'base64 -d'",
-                hint: 'cat {p1} {p2} {p3} | base64 -d',
-                learn: "'cat a b c' concatena archivos y '| base64 -d' decodifica el resultado sin crear archivos intermedios.",
+                text: 'Reúnelos en orden y decodifica el mensaje',
+                nudge: "Puedes leer varios archivos de una vez y pasar el resultado por una tubería. ¿Qué opción de base64 decodifica? Mira 'base64 --help'.",
+                hint: 'sudo cat {p1} {p2} {p3} | base64 -d',
+                learn: "'cat a b c' concatena archivos en ese orden y '| base64 -d' decodifica el resultado sin crear archivos intermedios.",
                 check: s => s.events.some(e => e.cmd === 'base64' && hasFlag(e, 'd') && e.stdout.includes(s.vars.code))
             },
             {
                 id: 'guardar',
                 text: "Guarda el mensaje decodificado en '~/mensaje.txt'",
+                nudge: 'Tuberías y redirección se combinan en una misma línea: la redirección va al final.',
                 hint: 'Repite el comando anterior añadiendo  > ~/mensaje.txt  al final.',
                 learn: "Tuberías y redirecciones se combinan: 'cat ... | base64 -d > archivo'.",
                 check: s => (s.content(`${H}/mensaje.txt`) || '').includes(s.vars.code)
             },
             {
                 id: 'escapar',
-                text: 'Ejecuta el programa de salida con la clave para escapar',
-                hint: '/opt/salida/escapar.sh {code}',
-                learn: "Un programa también se ejecuta con su ruta absoluta: '/opt/salida/escapar.sh'.",
+                text: 'Usa la clave para cerrar el acceso del intruso y escapar',
+                nudge: 'El programa de salida está en /opt/salida. Si no te deja ejecutarlo, revisa sus permisos... y de quién es el archivo.',
+                hint: 'sudo chmod +x /opt/salida/escapar.sh y después /opt/salida/escapar.sh {code}',
+                learn: "Ejecutar un archivo exige el permiso x, y si el archivo es de root solo root puede dárselo: 'sudo chmod +x'.",
                 check: s => s.events.some(e => e.result === 'escaped')
             }
         ]
     };
 
-    ET.missions = [primerAcceso, ordenarPruebas, recuperacion, cazaVirus, kernel, intruso, privilegios, mensaje];
+    // Orden de dificultad: cada misión usa lo aprendido en las anteriores
+    ET.missions = [primerAcceso, ordenarPruebas, recuperacion, cazaVirus, kernel, privilegios, intruso, mensaje];
 })(globalThis.ET = globalThis.ET || {});
