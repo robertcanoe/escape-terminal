@@ -10,7 +10,7 @@ La terminal se comporta como bash en un Ubuntu: rutas absolutas y relativas, arc
 2. Pulsa **INICIAR MISIÓN** (o Enter).
 3. Lee el briefing y los objetivos, y escribe comandos para cumplirlos.
 4. Cada objetivo cumplido explica qué acabas de aprender (📘).
-5. Completa la misión antes de 10 minutos para pasar a la siguiente.
+5. Completa la misión antes de que se acabe el tiempo para pasar a la siguiente.
 
 El progreso se guarda solo: si cierras la pestaña, la próxima vez continúas donde lo dejaste.
 
@@ -19,7 +19,7 @@ El progreso se guarda solo: si cierras la pestaña, la próxima vez continúas d
 | Comando | Qué hace |
 |---|---|
 | `mision` | Vuelve a mostrar el briefing y los objetivos |
-| `pista` (o `hint`) | Da una pista del objetivo actual (3 por misión; repetir una ya vista es gratis) |
+| `pista` (o `hint`) | Da una pista del objetivo actual (cuántas y cómo depende del nivel; volver a ver una es gratis) |
 | `misiones` | Lista todas las misiones y tu mejor puntuación |
 | `mision N` | Salta a la misión N |
 | `reiniciar` | Empieza la misión actual desde cero (con claves nuevas) |
@@ -36,18 +36,29 @@ El progreso se guarda solo: si cierras la pestaña, la próxima vez continúas d
 
 ## 🗺️ Misiones
 
-Cada misión enseña un bloque de Linux y la dificultad va subiendo. Las claves y contraseñas cambian en cada partida, así que hay que encontrarlas de verdad.
+Cada misión enseña un bloque de Linux y usa lo aprendido en las anteriores. Las claves y contraseñas cambian en cada partida, así que hay que encontrarlas de verdad.
 
-| # | Misión | Dificultad | Qué aprendes |
+| # | Misión | Nivel | Qué aprendes |
 |---|---|---|---|
 | 1 | Primer acceso | Fácil | `pwd`, `ls`, `ls -a`, `cat`, `cd /ruta`, `cd ..`, `cd ~` |
 | 2 | Ordenar las pruebas | Fácil | `mkdir -p`, `mv`, `rm`, comodín `*`, `tree` |
 | 3 | Recuperación de datos | Normal | archivos ocultos, `which` y el PATH, redirección `>`, `cp` |
 | 4 | Caza del virus | Normal | `grep -r`, `ps aux`, señales y `kill -9`, ejecutar `./programa` |
 | 5 | Hackear el kernel | Difícil | `find / -name`, `2>/dev/null`, `ls -l`, `chmod +x`, argumentos |
-| 6 | Rastreo del intruso | Difícil | `head`/`tail`, `grep`, tuberías `\|`, `wc -l`, `sort \| uniq -c`, `>>` |
-| 7 | Escalada de privilegios | Difícil | `whoami`/`id`, `/etc/passwd`, `sudo`, `userdel` |
-| 8 | El mensaje fragmentado | Experto | todo junto: `find`, `cat` de varios archivos, `base64 -d`, tuberías y redirección |
+| 6 | Escalada de privilegios | Difícil | `whoami`/`id`, `/etc/passwd`, `sudo`, `userdel` |
+| 7 | Rastreo del intruso | Difícil | `head`, `grep`, tuberías `\|`, `wc -l`, `awk`/`cut`, `sort \| uniq -c`, `sudo tee -a` |
+| 8 | El mensaje fragmentado | Experto | todo junto: `sudo find`, `cat` de varios archivos, `base64 -d`, tuberías y redirección, `sudo chmod` |
+
+### La ayuda disminuye en cada nivel
+
+| Nivel | Enunciados | Pistas | Puntos por objetivo | Tiempo |
+|---|---|---|---|---|
+| Fácil | dicen qué comando usar | 3, con el comando | 50 | 10:00 |
+| Normal | dicen qué hacer, no siempre con qué | 3, en dos pasos: primero te orienta, luego el comando | 75 | 10:00 |
+| Difícil | solo el objetivo, sin comandos | 2, en dos pasos | 100 | 12:00 |
+| Experto | solo el objetivo | 2, solo orientan (nunca dan el comando) | 150 | 15:00 |
+
+Al empezar cada nivel la terminal explica qué cambia. A partir del nivel Difícil la idea es que te acostumbres a consultar `man` y `--help`, como hace cualquier administrador.
 
 Los objetivos se comprueban sobre el estado real del sistema (archivos, procesos, permisos…), no comparando texto, así que **cualquier forma correcta de resolverlos vale**.
 
@@ -67,9 +78,9 @@ Si te equivocas, la terminal te orienta: `cd..` → «quizá quisiste decir `cd 
 
 ## 🏆 Puntuación y logros
 
-- **50 puntos** por objetivo cumplido.
+- **De 50 a 150 puntos** por objetivo cumplido, según el nivel.
 - **Bonus de tiempo:** 1 punto por cada 10 segundos que te sobren.
-- **Velocista** (+100): completa la misión en menos de 2 minutos.
+- **Velocista** (+100): completa la misión rápido (menos de 2 minutos en Fácil, hasta 4 en Experto).
 - **Experto** (+150): complétala sin usar pistas.
 - **Perfección** (+200): complétala sin que ningún comando termine en error.
 
@@ -102,7 +113,8 @@ Añade un objeto a la lista de `data/missions.js`. Cada misión tiene:
 
 - `setup(m)`: crea sus archivos (`m.add(ruta, contenido, {mode, owner})`), procesos (`m.proc`) y secretos aleatorios (`m.vars`).
 - `briefing`: el texto inicial (`{clave}` se sustituye por `m.vars.clave`).
-- `objectives`: cada uno con `text`, `hint`, `learn` y `check(s)`, que recibe el estado (`s.ran('ls')`, `s.read(ruta)`, `s.exists(ruta)`, `s.content(ruta)`, `s.proc(pid)`…).
+- `difficulty`: `Fácil`, `Normal`, `Difícil` o `Experto`; fija las pistas, los puntos y el tiempo (ver `LEVELS` en `js/mission.js`).
+- `objectives`: cada uno con `text`, `nudge` (pista que orienta sin dar la solución), `hint` (el comando), `learn` y `check(s)`, que recibe el estado (`s.ran('ls')`, `s.read(ruta)`, `s.exists(ruta)`, `s.content(ruta)`, `s.proc(pid)`…).
 - `programs` (opcional): programas propios de la misión.
 - `learned`: las etiquetas de «Has practicado» de la pantalla de victoria.
 

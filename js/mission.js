@@ -10,8 +10,27 @@
 
     const VFS = ET.VFS;
     const HOME = '/home/agente';
-    const POINTS_PER_OBJECTIVE = 50;
-    const HINTS_PER_MISSION = 3;
+
+    /*
+     * Reglas de cada nivel de dificultad. La ayuda va disminuyendo:
+     *   steps   qué da cada petición de 'pista' sobre un mismo objetivo:
+     *           'nudge' orienta (qué herramienta, dónde mirar, qué man leer)
+     *           y 'hint' da el comando. En Experto no hay comandos regalados.
+     *   hints   pistas por misión (cada paso gasta una)
+     *   points  puntos por objetivo: cuanto más difícil, más vale
+     *   time    segundos para completar la misión
+     *   fast    segundos para conseguir el logro Velocista
+     */
+    const LEVELS = {
+        'Fácil': { hints: 3, steps: ['hint'], points: 50, time: 600, fast: 120 },
+        'Normal': { hints: 3, steps: ['nudge', 'hint'], points: 75, time: 600, fast: 150 },
+        'Difícil': { hints: 2, steps: ['nudge', 'hint'], points: 100, time: 720, fast: 180 },
+        'Experto': { hints: 2, steps: ['nudge'], points: 150, time: 900, fast: 240 }
+    };
+
+    function levelOf(mission) {
+        return LEVELS[mission.difficulty] || LEVELS['Normal'];
+    }
 
     /** Generador pseudoaleatorio con semilla (mulberry32) para poder repetir partidas en los tests. */
     function createRng(seed) {
@@ -114,11 +133,12 @@
     class MissionRun {
         constructor(mission, { seed, snapshot } = {}) {
             this.mission = mission;
+            this.level = levelOf(mission);
             this.vars = {};
             this.mem = {};
             this.done = [];
-            this.hintsLeft = HINTS_PER_MISSION;
-            this.revealed = [];
+            this.hintsLeft = this.level.hints;
+            this.revealed = {};   // id del objetivo -> pasos de pista ya vistos
             this.errors = 0;
             this.commands = 0;
             this.score = 0;
@@ -161,13 +181,15 @@
         }
 
         /** API que reciben los objetivos y afterCommand para consultar el estado. */
-        stateApi(events) {
+        stateApi(events, extra = {}) {
             const fs = this.fs;
             const shell = this.shell;
             const run = this;
             const nodeAt = path => fs.node(VFS.split(path));
             const api = {
                 events,
+                line: extra.line || '',          // la línea ejecutada (tras expandir !!)
+                errorText: extra.errorText || '', // lo que salió por la salida de errores
                 vars: this.vars,
                 mem: this.mem,
                 done: id => run.done.includes(id),
@@ -237,7 +259,8 @@
                 result.messages.push({ text: `(Tu directorio actual ya no existe; ahora estás en ${VFS.join(parts)})`, cls: 'info' });
             }
 
-            const api = this.stateApi(res.events);
+            const errorText = res.chunks.filter(c => c.cls === 'err').map(c => c.text).join('');
+            const api = this.stateApi(res.events, { line, errorText });
             if (this.mission.afterCommand) {
                 const msgs = this.mission.afterCommand(api);
                 if (msgs) result.messages.push(...msgs);
@@ -253,7 +276,7 @@
                 }
                 if (ok) {
                     this.done.push(obj.id);
-                    this.score += POINTS_PER_OBJECTIVE;
+                    this.score += this.level.points;
                     result.completed.push(obj);
                 }
             });
@@ -261,20 +284,41 @@
             return result;
         }
 
-        /** Pista para el siguiente objetivo. Las ya reveladas no gastan pistas. */
+        get pointsPerObjective() {
+            return this.level.points;
+        }
+
+        get timeLimit() {
+            return this.level.time;
+        }
+
+        /** Pasos de pista que tiene un objetivo según el nivel de la misión. */
+        hintSteps(obj) {
+            const steps = this.level.steps.filter(k => obj[k]);
+            return steps.length ? steps : ['hint'];
+        }
+
+        /**
+         * Pista para el objetivo actual. Cada petición sobre el mismo objetivo
+         * muestra el siguiente paso (primero orienta, luego da el comando) y
+         * gasta una pista; volver a ver lo ya revelado es gratis.
+         */
         hint() {
             const obj = this.currentObjective();
-            if (!obj) return { text: 'Ya has completado todos los objetivos.', cost: 0 };
-            const text = this.fill(obj.hint);
-            if (this.revealed.includes(obj.id)) return { text, cost: 0, objective: obj, repeated: true };
-            if (this.hintsLeft <= 0) return { text: null, cost: 0, objective: obj, empty: true };
+            if (!obj) return { texts: ['Ya has completado todos los objetivos.'], cost: 0 };
+            const steps = this.hintSteps(obj);
+            const shown = Math.min(this.revealed[obj.id] || 0, steps.length);
+            const texts = steps.slice(0, shown).map(k => this.fill(obj[k]));
+            if (shown >= steps.length) return { texts, cost: 0, objective: obj, repeated: true, more: false };
+            if (this.hintsLeft <= 0) return { texts, cost: 0, objective: obj, empty: true };
             this.hintsLeft--;
-            this.revealed.push(obj.id);
-            return { text, cost: 1, objective: obj };
+            this.revealed[obj.id] = shown + 1;
+            texts.push(this.fill(obj[steps[shown]]));
+            return { texts, cost: 1, objective: obj, more: shown + 1 < steps.length };
         }
 
         get hintsUsed() {
-            return HINTS_PER_MISSION - this.hintsLeft;
+            return this.level.hints - this.hintsLeft;
         }
 
         /** Resultado final: puntos, bonus de tiempo y logros. */
@@ -282,7 +326,9 @@
             const elapsed = timeLimit - timeRemaining;
             const timeBonus = Math.max(0, Math.floor(timeRemaining / 10));
             const achievements = [];
-            if (elapsed < 120) achievements.push({ name: 'Velocista', description: 'Completaste la misión en menos de 2 minutos', points: 100 });
+            const fast = this.level.fast;
+            const fastText = fast % 60 ? `${Math.floor(fast / 60)}:${String(fast % 60).padStart(2, '0')} minutos` : `${fast / 60} minutos`;
+            if (elapsed < fast) achievements.push({ name: 'Velocista', description: `Completaste la misión en menos de ${fastText}`, points: 100 });
             if (this.hintsUsed === 0) achievements.push({ name: 'Experto', description: 'Completaste la misión sin usar pistas', points: 150 });
             if (this.errors === 0) achievements.push({ name: 'Perfección', description: 'Ningún comando terminó en error', points: 200 });
             const bonus = achievements.reduce((s, a) => s + a.points, 0);
@@ -315,8 +361,10 @@
             this.vars = Object.assign(this.vars, data.vars);
             this.mem = data.mem || {};
             this.done = data.done || [];
-            this.hintsLeft = data.hintsLeft !== undefined ? data.hintsLeft : HINTS_PER_MISSION;
-            this.revealed = data.revealed || [];
+            this.hintsLeft = data.hintsLeft !== undefined ? Math.min(data.hintsLeft, this.level.hints) : this.level.hints;
+            // Las partidas guardadas con la versión anterior tenían una lista de ids
+            const revealed = data.revealed || {};
+            this.revealed = Array.isArray(revealed) ? Object.fromEntries(revealed.map(id => [id, 1])) : revealed;
             this.errors = data.errors || 0;
             this.commands = data.commands || 0;
             this.score = data.score || 0;
@@ -324,8 +372,8 @@
         }
     }
 
-    MissionRun.POINTS_PER_OBJECTIVE = POINTS_PER_OBJECTIVE;
-    MissionRun.HINTS_PER_MISSION = HINTS_PER_MISSION;
+    MissionRun.LEVELS = LEVELS;
+    MissionRun.levelOf = levelOf;
 
     ET.MissionRun = MissionRun;
     ET.MissionBuilder = MissionBuilder;
