@@ -1,0 +1,11 @@
+{
+  "name": "escape-terminal",
+  "version": "2.0.0",
+  "description": "Juego de escape room en una terminal simulada para aprender a moverse por Linux",
+  "private": true,
+  "license": "MIT",
+  "author": "Roberto Cano Estévez",
+  "scripts": {
+    "test": "node --test tests/*.test.js"
+  }
+}

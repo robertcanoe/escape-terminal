@@ -54,43 +54,30 @@
     <div id="terminal" style="display: none;">
         <div id="terminal-header">
             <div class="terminal-buttons">
-                <span class="btn close" onclick="exitGame()" title="Salir"></span>
+                <span class="btn close" role="button" tabindex="0" aria-label="Salir de la misión"></span>
             </div>
-            <div class="terminal-title">user@escape:~</div>
+            <div class="terminal-title">agente@escape: ~</div>
             <div class="stats">
-                <span class="time">10:00</span>
-                <span class="hints">💡 3</span>
-                <span class="score">0 pts</span>
+                <span class="time" title="Tiempo restante">⏱ 10:00</span>
+                <span class="objectives" title="Objetivos completados">🎯 0/0</span>
+                <span class="hints" title="Pistas disponibles (escribe 'pista')">💡 3</span>
+                <span class="score" title="Puntos de esta misión">0 pts</span>
             </div>
         </div>
-        <div id="output"></div>
+        <div id="output" role="log" aria-live="polite" aria-label="Salida de la terminal"></div>
         <div id="input-line">
-            <span class="prompt">$</span>
-            <input type="text" id="command-input" autofocus spellcheck="false" autocomplete="off">
+            <label class="prompt" for="command-input">agente@escape:~$</label>
+            <input type="text" id="command-input" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" aria-label="Escribe un comando">
         </div>
     </div>
 
-    <!-- Victory Screen -->
-    <div class="victory-screen" style="display: none;">
-        <h2>¡Sistema Hackeado con Éxito!</h2>
-        <ul>
-            <li>Tiempo: <span id="victory-time"></span></li>
-            <li>Pistas Usadas: <span id="victory-hints"></span></li>
-            <li>Puntuación: <span id="victory-score"></span></li>
-        </ul>
-        <div class="victory-buttons">
-            <button class="next-challenge">Siguiente Reto</button>
-            <button class="exit-game">Salir</button>
-        </div>
-    </div>
-
-    <!-- Pantallas modales -->
+    <!-- Ventana modal (bienvenida, salir, fin del tiempo) -->
     <div id="modal-container" style="display: none;">
-        <div class="modal">
+        <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
             <div class="modal-content">
-                <h2>¿Necesitas ayuda?</h2>
-                <p>Escribe 'help' para ver los comandos disponibles</p>
-                <button onclick="closeModal()">Entendido</button>
+                <h2 id="modal-title"></h2>
+                <p class="modal-message"></p>
+                <div class="modal-buttons"></div>
             </div>
         </div>
     </div>
@@ -104,9 +91,15 @@
     </div>
 
     <!-- Scripts en orden de dependencia -->
+    <script src="js/vfs.js"></script>
+    <script src="js/shell.js"></script>
+    <script src="js/commands.js"></script>
+    <script src="data/manual.js"></script>
     <script src="data/filesystem.js"></script>
-    <script src="game.js"></script>
-    <script src="terminal.js"></script>
-    <script src="init.js"></script>
+    <script src="data/missions.js"></script>
+    <script src="js/mission.js"></script>
+    <script src="js/terminal.js"></script>
+    <script src="js/game.js"></script>
+    <script src="js/main.js"></script>
 </body>
 </html>
