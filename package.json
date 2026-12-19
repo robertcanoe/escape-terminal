@@ -1,6 +1,6 @@
 {
   "name": "escape-terminal",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Juego de escape room en una terminal simulada para aprender a moverse por Linux",
   "private": true,
   "license": "MIT",
