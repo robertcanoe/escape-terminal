@@ -24,6 +24,10 @@
     };
 
     function boot() {
+        document.querySelectorAll('.current-year').forEach((el) => {
+            el.textContent = String(new Date().getFullYear());
+        });
+
         if (missing.length) {
             console.error('Escape Terminal: faltan componentes:', missing.join(', '));
             return;
